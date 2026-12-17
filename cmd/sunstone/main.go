@@ -63,6 +63,7 @@ func commandWith(newProvider providerFactory) *cli.Command {
 func deployCommand(newProvider providerFactory) *cli.Command {
 	return &cli.Command{
 		Name:        "deploy",
+		Before:      rejectPositionalArgs,
 		Usage:       "Deploy a workload",
 		UsageText:   "sunstone deploy -f FILE --impersonate-service-account EMAIL",
 		Description: "Validate one workload definition and deploy it to its configured VMs.",
@@ -103,6 +104,7 @@ func deployCommand(newProvider providerFactory) *cli.Command {
 func workloadCommand(newProvider providerFactory, name, usage, description string) *cli.Command {
 	return &cli.Command{
 		Name:        name,
+		Before:      rejectPositionalArgs,
 		Usage:       usage,
 		UsageText:   fmt.Sprintf("sunstone %s -f FILE_OR_DIRECTORY [-f FILE_OR_DIRECTORY ...] --impersonate-service-account EMAIL", name),
 		Description: description,
@@ -154,6 +156,14 @@ func workloadCommand(newProvider providerFactory, name, usage, description strin
 			}
 		},
 	}
+}
+
+func rejectPositionalArgs(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+	if cmd.NArg() != 0 {
+		return ctx, fmt.Errorf("sunstone %s: unexpected argument %q; use -f to specify a workload", cmd.Name, cmd.Args().First())
+	}
+
+	return ctx, nil
 }
 
 // displayError labels an output failure so it stays distinguishable from

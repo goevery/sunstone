@@ -310,6 +310,23 @@ func TestCommandKeepsOperationDisplayAndCloseErrorsSeparate(t *testing.T) {
 	}
 }
 
+func TestCommandsRejectUnexpectedArgumentsBeforeConnecting(t *testing.T) {
+	file := writeWorkload(t, t.TempDir(), "storefront", "web-1")
+	for _, name := range []string{"deploy", "status", "restart", "remove"} {
+		t.Run(name, func(t *testing.T) {
+			command := commandWith(func(string) (commandProvider, error) {
+				return nil, errors.New("unexpected provider initialization")
+			})
+			err := command.Run(t.Context(), []string{
+				"sunstone", name, "-f", file, "--impersonate-service-account", "operator@example.com", "other.yaml",
+			})
+			if err == nil || !strings.Contains(err.Error(), `unexpected argument "other.yaml"`) {
+				t.Fatalf("expected other.yaml to be rejected, got %v", err)
+			}
+		})
+	}
+}
+
 func TestDeployRejectsInvalidWorkloadFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "invalid.yaml")
 	if err := os.WriteFile(path, []byte("name: broken\n"), 0o600); err != nil {
