@@ -2,8 +2,7 @@ name: Release
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch:
 
 permissions: {}
@@ -15,6 +14,7 @@ concurrency:
 jobs:
   release:
     name: Prepare release
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -27,64 +27,74 @@ jobs:
     steps:
       - name: Run Release Please
         id: release
-        uses: googleapis/release-please-action@v5
+        uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5
         with:
           release-type: go
           token: ${{ secrets.GITHUB_TOKEN }}
 
-  publish-sunbeam:
-    name: Publish Sunbeam image
+  build-sunbeam:
+    name: Build Sunbeam image
     needs: release
-    if: ${{ needs.release.outputs.created == 'true' }}
-    runs-on: ubuntu-latest
+    if: needs.release.outputs.created == 'true'
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
-      id-token: write
-    env:
-      IMAGE: us-docker.pkg.dev/every-oss/sunstone/sunbeam
-      RELEASE_SHA: ${{ needs.release.outputs.sha }}
-      RELEASE_TAG: ${{ needs.release.outputs.tag }}
     steps:
       - name: Checkout release
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.release.outputs.sha }}
-
-      - name: Set up Go
-        uses: actions/setup-go@v7
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
           cache: true
-
       - name: Test
         run: go test ./...
+      - name: Package Sunbeam
+        run: |
+          make image IMAGE=localhost/sunbeam:release
+          buildah push localhost/sunbeam:release oci-archive:sunbeam.tar
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: sunbeam-image
+          path: sunbeam.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
 
-      - name: Authenticate to Google Cloud
-        id: auth
-        uses: google-github-actions/auth@v3
+  publish-sunbeam:
+    name: Publish Sunbeam image
+    needs: [release, build-sunbeam]
+    runs-on: ubuntu-24.04
+    environment: publish
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: sunbeam-image
+      - id: auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
         with:
           project_id: every-oss
-          workload_identity_provider: projects/673681396126/locations/global/workloadIdentityPools/continuous-integration/providers/github-actions
-          service_account: github-actions@every-shared-services.iam.gserviceaccount.com
+          workload_identity_provider: projects/673681396126/locations/global/workloadIdentityPools/continuous-integration/providers/delivery
+          service_account: sunstone-publisher@every-oss.iam.gserviceaccount.com
           token_format: access_token
-
-      - name: Authenticate Buildah to Artifact Registry
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Publish Sunbeam
         env:
           ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
-        run: printf '%s' "$ACCESS_TOKEN" | buildah login --username oauth2accesstoken --password-stdin us-docker.pkg.dev
-
-      - name: Build and publish Sunbeam
-        shell: bash
+          IMAGE: us-docker.pkg.dev/every-oss/sunstone/sunbeam
+          RELEASE_SHA: ${{ needs.release.outputs.sha }}
+          RELEASE_TAG: ${{ needs.release.outputs.tag }}
         run: |
           set -euo pipefail
-
-          sha_tag="sha-${RELEASE_SHA:0:12}"
-          version_image="${IMAGE}:${RELEASE_TAG}"
-
-          make image IMAGE="$version_image"
-          buildah tag "$version_image" "${IMAGE}:${sha_tag}"
-          buildah tag "$version_image" "${IMAGE}:latest"
-
-          buildah push "$version_image"
-          buildah push "${IMAGE}:${sha_tag}"
-          buildah push "${IMAGE}:latest"
+          printf '%s' "$ACCESS_TOKEN" | skopeo login -u oauth2accesstoken --password-stdin us-docker.pkg.dev
+          unset ACCESS_TOKEN
+          for tag in "$RELEASE_TAG" "sha-${RELEASE_SHA:0:12}" latest; do
+            skopeo copy --retry-times 3 oci-archive:sunbeam.tar "docker://${IMAGE}:${tag}"
+          done
