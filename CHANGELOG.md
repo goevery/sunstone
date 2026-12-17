@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.1](https://github.com/goevery/sunstone/compare/v1.2.0...v1.2.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **cli:** reject unexpected workload arguments before connecting ([4139313](https://github.com/goevery/sunstone/commit/4139313bfeca68f94cbb80835f74183f2d39786f))
+
 ## [1.2.0](https://github.com/goevery/sunstone/compare/v1.1.0...v1.2.0) (2026-11-03)
 
 
